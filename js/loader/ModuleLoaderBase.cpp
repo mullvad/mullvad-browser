@@ -237,7 +237,7 @@ bool ModuleLoaderBase::HostLoadImportedModule(
     // scripts.
     //
     // See https://html.spec.whatwg.org/#resolve-a-module-specifier
-    loader->AddToResolvedModuleSet(std::move(record), fetchInfo, aHostDefined);
+    loader->AddToResolvedModuleSet(std::move(record), fetchInfo);
   }
 
   ModuleType moduleType = GetModuleRequestType(aCx, aModuleRequest);
@@ -450,7 +450,7 @@ JSString* ModuleLoaderBase::ImportMetaResolveImpl(
     if (ImportMap::IsMultipleImportMapsSupported()) {
       // This implements the 'Add module to resolved module set' part defined in
       // 'resolve a module specifier'.
-      loader->AddToResolvedModuleSet(std::move(record));
+      loader->AddToResolvedModuleSet(std::move(record), fetchInfo);
     }
 
     nsAutoCString url;
@@ -1179,36 +1179,14 @@ static void AddToResolvedSet(ResolvedModuleSet* aSet,
   MOZ_ALWAYS_TRUE(aSet->add(ptr, std::move(aRecord)));
 }
 
-void ModuleLoaderBase::AddToPreloadedResolvedSet(
-    ModuleLoadRequest* aRootRequest,
-    UniquePtr<SpecifierResolutionRecord> aRecord) {
-  MOZ_ASSERT(aRootRequest);
-  MOZ_ASSERT(aRootRequest->mModuleScript);
-
-  ResolvedModuleSet* set =
-      aRootRequest->mModuleScript->FetchInfo()->GetPreloadedResolvedSet();
-  MOZ_ASSERT(set);
-  AddToResolvedSet(set, std::move(aRecord));
-}
-
 void ModuleLoaderBase::AddToGlobalResolvedSet(
     UniquePtr<SpecifierResolutionRecord> aRecord) {
   AddToResolvedSet(GetResolvedModuleSet(), std::move(aRecord));
 }
 
-static ModuleLoadRequest* GetPreloadRootModuleRequest(
-    JS::Handle<JS::Value> aHostDefined) {
-  MOZ_ASSERT(!aHostDefined.isUndefined());
-  ModuleLoadRequest* parent =
-      static_cast<ModuleLoadRequest*>(aHostDefined.toPrivate());
-  MOZ_ASSERT(parent);
-  return parent->GetRootModule();
-}
-
 void ModuleLoaderBase::AddToResolvedModuleSet(
     UniquePtr<SpecifierResolutionRecord> aRecord,
-    ScriptFetchInfo* aFetchInfo /* = nullptr */,
-    Handle<Value> aHostDefined /* = UndefinedHandleValue */) {
+    ScriptFetchInfo* aReferrerFetchInfo) {
   // 2. If global does not implement Window, then return.
   if (!mLoader->IsImportMapSupported()) {
     return;
@@ -1217,17 +1195,9 @@ void ModuleLoaderBase::AddToResolvedModuleSet(
   // release the mResult from the record as it is not needed.
   nsCOMPtr<nsIURI> _ = aRecord->TakeResult();
 
-  bool isPreloadModule = aFetchInfo && aFetchInfo->IsForModuleScript() &&
-                         aFetchInfo->IsForModulePreload();
-
-  // aHostDefined is undefined only for dynamic imports. The preload flag is
-  // flipped to false once a preloaded request is reused, so by the time a
-  // dynamic import runs its fetch info no longer reports a preload. A module
-  // that still reports a preload here therefore cannot be a dynamic import.
-  MOZ_ASSERT_IF(isPreloadModule, !aHostDefined.isUndefined());
-  if (isPreloadModule) {
-    RefPtr<ModuleLoadRequest> root = GetPreloadRootModuleRequest(aHostDefined);
-    AddToPreloadedResolvedSet(root, std::move(aRecord));
+  if (aReferrerFetchInfo && aReferrerFetchInfo->IsForModulePreload()) {
+    AddToResolvedSet(aReferrerFetchInfo->GetPreloadedResolvedSet(),
+                     std::move(aRecord));
     return;
   }
 
